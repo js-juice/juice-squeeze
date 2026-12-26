@@ -24,8 +24,23 @@ jobs:
           cd "$RUNNER_TEMP/source"
           git switch -c extraction "$SOURCE_SHA"
           expected="$(git rev-parse "$SOURCE_SHA:$MODULE")"
-          FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --prune-empty --subdirectory-filter "$MODULE" -- HEAD
-          split="$(git rev-parse HEAD)"
+          # Earlier revisions used a gitlink at this path. Preserve real directory states only.
+          split=""
+          last_tree=""
+          while read -r rev; do
+            kind="$(git cat-file -t "$rev:$MODULE" 2>/dev/null || true)"
+            if [ "$kind" != tree ]; then
+              echo "Skipping non-directory revision $rev"
+              continue
+            fi
+            tree="$(git rev-parse "$rev:$MODULE")"
+            if [ "$tree" = "$last_tree" ]; then continue; fi
+            parents=()
+            if [ -n "$split" ]; then parents=(-p "$split"); fi
+            split="$(git show -s --format=%B "$rev" | GIT_AUTHOR_NAME="$(git show -s --format=%an "$rev")" GIT_AUTHOR_EMAIL="$(git show -s --format=%ae "$rev")" GIT_AUTHOR_DATE="$(git show -s --format=%aI "$rev")" GIT_COMMITTER_NAME="$(git show -s --format=%cn "$rev")" GIT_COMMITTER_EMAIL="$(git show -s --format=%ce "$rev")" GIT_COMMITTER_DATE="$(git show -s --format=%cI "$rev")" git commit-tree "$tree" "${parents[@]}")"
+            last_tree="$tree"
+          done < <(git rev-list --first-parent --reverse "$SOURCE_SHA")
+          test -n "$split"
           test "$(git rev-parse "$split^{tree}")" = "$expected"
           dest="https://github.com/$GITHUB_REPOSITORY.git"
           gh auth setup-git
